@@ -3,17 +3,19 @@ import express from "express";
 import cors from "cors";
 import bcrypt from "bcryptjs";
 import { z } from "zod";
+import { StreamableHTTPServerTransport } from "@modelcontextprotocol/sdk/server/streamableHttp.js";
 import { q } from "./db";
-import { signToken, requireAuth } from "./auth";
+import { signToken, verifyToken, requireAuth } from "./auth";
 import { distanceKm, travelMinutes, CITY_CENTRES } from "./geo";
 import { dietAllows, allergenHits } from "./diet";
 import { addToCart, setCartQty, clearCart, viewCart, previewOrder, placeOrder, trackOrder, listOrders, cancelOrder } from "./cart";
+import { buildMcpServer } from "./mcp";
 
 const app = express();
 app.use(cors());
 app.use(express.json());
 
-app.get("/", (_req, res) => res.json({ name: "Twiggy Commerce API + MCP", health: "/health" }));
+app.get("/", (_req, res) => res.json({ name: "Twiggy Commerce API + MCP", health: "/health", mcp: "/mcp" }));
 app.get("/health", (_req, res) => res.json({ ok: true }));
 
 // ---------- auth ----------
@@ -202,5 +204,28 @@ app.get("/api/orders", requireAuth, async (req, res) => res.json(await listOrder
 app.get("/api/orders/:id", requireAuth, async (req, res) => send(res, await trackOrder(uid(req), Number(req.params.id))));
 app.post("/api/orders/:id/cancel", requireAuth, async (req, res) => send(res, await cancelOrder(uid(req), Number(req.params.id))));
 
+// ---------- MCP (Streamable HTTP, stateless, bearer token per user) ----------
+app.post("/mcp", async (req, res) => {
+  const h = req.headers.authorization || "";
+  const userId = h.startsWith("Bearer ") ? verifyToken(h.slice(7)) : null;
+  if (!userId) {
+    return res.status(401).json({ jsonrpc: "2.0", error: { code: -32001, message: "Unauthorized: send Authorization: Bearer <token>" }, id: null });
+  }
+  try {
+    const server = buildMcpServer(userId);
+    const transport = new StreamableHTTPServerTransport({ sessionIdGenerator: undefined });
+    res.on("close", () => { transport.close(); server.close(); });
+    await server.connect(transport);
+    await transport.handleRequest(req, res, req.body);
+  } catch (e) {
+    console.error("MCP error - index.ts:221", e);
+    if (!res.headersSent) res.status(500).json({ jsonrpc: "2.0", error: { code: -32603, message: "Internal error" }, id: null });
+  }
+});
+const notAllowed = (_req: any, res: any) =>
+  res.status(405).json({ jsonrpc: "2.0", error: { code: -32000, message: "Method not allowed" }, id: null });
+app.get("/mcp", notAllowed);
+app.delete("/mcp", notAllowed);
+
 const PORT = Number(process.env.PORT) || 4000;
-app.listen(PORT, () => console.log(`Twiggy API on :${PORT} - index.ts:206`));
+app.listen(PORT, () => console.log(`Twiggy API on :${PORT} - index.ts:231`));
