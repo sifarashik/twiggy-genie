@@ -13,6 +13,7 @@ const app = express();
 app.use(cors());
 app.use(express.json());
 
+app.get("/", (_req, res) => res.json({ name: "Twiggy Commerce API + MCP", health: "/health" }));
 app.get("/health", (_req, res) => res.json({ ok: true }));
 
 // ---------- auth ----------
@@ -202,4 +203,4 @@ app.get("/api/orders/:id", requireAuth, async (req, res) => send(res, await trac
 app.post("/api/orders/:id/cancel", requireAuth, async (req, res) => send(res, await cancelOrder(uid(req), Number(req.params.id))));
 
 const PORT = Number(process.env.PORT) || 4000;
-app.listen(PORT, () => console.log(`Twiggy API on :${PORT} - index.ts:205`));
+app.listen(PORT, () => console.log(`Twiggy API on :${PORT} - index.ts:206`));
