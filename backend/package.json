@@ -4,11 +4,11 @@
   "description": "",
   "main": "index.js",
   "scripts": {
-  "dev": "tsx watch src/index.ts",
-  "start": "tsx src/index.ts",
-  "migrate": "tsx src/migrate.ts",
-  "seed": "tsx src/seed.ts"
-},
+    "dev": "tsx watch src/index.ts",
+    "start": "tsx src/index.ts",
+    "migrate": "tsx src/migrate.ts",
+    "seed": "tsx src/seed.ts"
+  },
   "keywords": [],
   "type": "commonjs",
   "dependencies": {
