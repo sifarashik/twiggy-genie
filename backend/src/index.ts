@@ -10,6 +10,7 @@ import { distanceKm, travelMinutes, CITY_CENTRES } from "./geo";
 import { dietAllows, allergenHits } from "./diet";
 import { addToCart, setCartQty, clearCart, viewCart, previewOrder, placeOrder, trackOrder, listOrders, cancelOrder } from "./cart";
 import { buildMcpServer } from "./mcp";
+import { runChat, resetSession } from "./agent";
 
 const app = express();
 app.use(cors());
@@ -218,7 +219,7 @@ app.post("/mcp", async (req, res) => {
     await server.connect(transport);
     await transport.handleRequest(req, res, req.body);
   } catch (e) {
-    console.error("MCP error - index.ts:221", e);
+    console.error("MCP error - index.ts:222", e);
     if (!res.headersSent) res.status(500).json({ jsonrpc: "2.0", error: { code: -32603, message: "Internal error" }, id: null });
   }
 });
@@ -227,5 +228,28 @@ const notAllowed = (_req: any, res: any) =>
 app.get("/mcp", notAllowed);
 app.delete("/mcp", notAllowed);
 
+// ---------- Genie chat (SSE stream) ----------
+app.post("/api/chat", requireAuth, async (req, res) => {
+  res.setHeader("Content-Type", "text/event-stream");
+  res.setHeader("Cache-Control", "no-cache");
+  res.setHeader("Connection", "keep-alive");
+  res.flushHeaders();
+  const emit = (event: string, data: any) => res.write(`event: ${event}\ndata: ${JSON.stringify(data)}\n\n`);
+  const token = String(req.headers.authorization || "").slice(7);
+  try {
+    await runChat(uid(req), token, String(req.body?.message || "").slice(0, 1000), emit);
+  } catch (e: any) {
+    console.error("chat error - index.ts:242", e);
+    emit("error", { message: "Genie hit a problem. Please try again." });
+  }
+  emit("done", {});
+  res.end();
+});
+
+app.post("/api/chat/reset", requireAuth, (req, res) => {
+  resetSession(uid(req));
+  res.json({ ok: true });
+});
+
 const PORT = Number(process.env.PORT) || 4000;
-app.listen(PORT, () => console.log(`Twiggy API on :${PORT} - index.ts:231`));
+app.listen(PORT, () => console.log(`Twiggy API on :${PORT} - index.ts:255`));
