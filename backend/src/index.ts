@@ -1,4 +1,5 @@
 import "dotenv/config";
+import path from "path";
 import express from "express";
 import cors from "cors";
 import bcrypt from "bcryptjs";
@@ -16,7 +17,8 @@ const app = express();
 app.use(cors());
 app.use(express.json());
 
-app.get("/", (_req, res) => res.json({ name: "Twiggy Commerce API + MCP", health: "/health", mcp: "/mcp" }));
+// Genie web UI (backend/public/index.html) is served at "/"
+app.use(express.static(path.join(__dirname, "..", "public")));
 app.get("/health", (_req, res) => res.json({ ok: true }));
 
 // ---------- auth ----------
@@ -219,7 +221,7 @@ app.post("/mcp", async (req, res) => {
     await server.connect(transport);
     await transport.handleRequest(req, res, req.body);
   } catch (e) {
-    console.error("MCP error - index.ts:222", e);
+    console.error("MCP error - index.ts:224", e);
     if (!res.headersSent) res.status(500).json({ jsonrpc: "2.0", error: { code: -32603, message: "Internal error" }, id: null });
   }
 });
@@ -239,7 +241,7 @@ app.post("/api/chat", requireAuth, async (req, res) => {
   try {
     await runChat(uid(req), token, String(req.body?.message || "").slice(0, 1000), emit);
   } catch (e: any) {
-    console.error("chat error - index.ts:242", e);
+    console.error("chat error - index.ts:244", e);
     emit("error", { message: "Genie hit a problem. Please try again." });
   }
   emit("done", {});
@@ -252,4 +254,4 @@ app.post("/api/chat/reset", requireAuth, (req, res) => {
 });
 
 const PORT = Number(process.env.PORT) || 4000;
-app.listen(PORT, () => console.log(`Twiggy API on :${PORT} - index.ts:255`));
+app.listen(PORT, () => console.log(`Twiggy API on :${PORT} - index.ts:257`));

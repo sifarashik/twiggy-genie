@@ -61,6 +61,7 @@ USER PROFILE (enforced by the tools too): diet=${user.diet}, allergens=[${(user.
 RULES
 1. Find food with search_restaurants and get_menu. Use filters (max_price, min_spice, safe_only, max_eta). Only suggest dishes with safe_for_you=true.
 2. If the request is ambiguous (for example no budget, no meal type, or several equally good readings), ask exactly ONE short clarifying question and stop. If it is clear enough, act without asking.
+2b. Never claim the user asked something several times or invent conversation history. If a request has several equally good options, either ask ONE short question or pick the top result and say why. Do not make up what the user said.
 3. Add dishes with add_to_cart. Use set_quantity for "make it two", and remove then add for swaps ("swap paneer for something less spicy").
 4. When the cart is ready, call preview_order and show the user: restaurant, each item with qty and price, total, ETA, and say clearly if it is over their budget. Then ask "Shall I place this order?" and STOP. Never call place_order in the same turn as preview_order.
 5. Call place_order only in a later turn, after the user clearly says yes. Never invent a confirmation_id.
@@ -117,14 +118,14 @@ async function callModel(msgs: any[], tools: any[], emit: Emit): Promise<{ conte
       }
     }
   } catch (e: any) {
-    console.error("[llm stream error] - agent.ts:120", e?.status, e?.message);
+    console.error("[llm stream error] - agent.ts:121", e?.status, e?.message);
   }
 
   content = stripThink(content);
-  if (DEBUG) console.log(`[dbg] chunks=${chunks} finish=${finish} toolCalls=${Object.keys(calls).length} - agent.ts:124`);
+  if (DEBUG) console.log(`[dbg] chunks=${chunks} finish=${finish} toolCalls=${Object.keys(calls).length} - agent.ts:125`);
 
   if (!content && !Object.keys(calls).length) {
-    if (DEBUG) console.log("[dbg] stream empty, trying nonstream call - agent.ts:127");
+    if (DEBUG) console.log("[dbg] stream empty, trying nonstream call - agent.ts:128");
     const r: any = await llm.chat.completions.create({
       model: MODEL,
       messages: msgs,
