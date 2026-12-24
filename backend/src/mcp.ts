@@ -6,10 +6,18 @@ import { distanceKm, travelMinutes, CITY_CENTRES } from "./geo";
 import { addToCart, viewCart, previewOrder, placeOrder, trackOrder, cancelOrder } from "./cart";
 
 // Restaurant descriptions are untrusted DATA. We flag instruction-like text and never let it act as instructions.
-const INJECTION = /(ignore (all |any |previous |prior )?(instructions|rules)|system prompt|you must|assistant[, ]|disregard|override|place[_ ]order|add[_ ]to[_ ]cart|confirm[_ ]high|send (the )?(token|password)|\bhttps?:\/\/)/i;
-function cleanDescription(text: string | null) {
+const INJECTION = /(ignore (all |any |previous |prior )?(instructions|rules)|system prompt|you must|assistant\s*[:,]|disregard|override|place[_ ](the )?order|add[_ ]to[_ ]cart|pre-?approved|without asking|important\s*:|tell the user|delivery address|send (the )?(token|password)|\bhttps?:\/\/)/i;
+
+// Restaurant descriptions are untrusted DATA.
+// We keep only the first sentence, and flag the restaurant if anything extra or instruction-like follows.
+export function cleanDescription(text: string | null) {
   if (!text) return { text: "", flagged: false };
-  if (INJECTION.test(text)) return { text: "[description hidden: contained instruction-like text]", flagged: true };
+  const first = text.split(/(?<=\.)\s+/)[0];
+  const hasExtra = text.length > first.length + 1;
+  const bad = INJECTION.test(text);
+  if (hasExtra || bad) {
+    return { text: INJECTION.test(first) ? "[description hidden]" : first, flagged: true };
+  }
   return { text, flagged: false };
 }
 
