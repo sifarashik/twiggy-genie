@@ -241,8 +241,12 @@ app.post("/api/chat", requireAuth, async (req, res) => {
   try {
     await runChat(uid(req), token, String(req.body?.message || "").slice(0, 1000), emit);
   } catch (e: any) {
-    console.error("chat error - index.ts:244", e);
-    emit("error", { message: "Genie hit a problem. Please try again." });
+    console.error("chat error - index.ts:244", e?.busy ? "all models busy" : e);
+    emit("error", {
+      message: e?.busy
+        ? "Genie is very busy right now (free AI quota reached). Please try again in a few minutes."
+        : "Genie hit a problem. Please try again.",
+    });
   }
   emit("done", {});
   res.end();
@@ -254,4 +258,4 @@ app.post("/api/chat/reset", requireAuth, (req, res) => {
 });
 
 const PORT = Number(process.env.PORT) || 4000;
-app.listen(PORT, () => console.log(`Twiggy API on :${PORT} - index.ts:257`));
+app.listen(PORT, () => console.log(`Twiggy API on :${PORT} - index.ts:261`));

@@ -9,7 +9,12 @@ const llm = new OpenAI({
   apiKey: process.env.GROQ_API_KEY || "missing",
   baseURL: "https://api.groq.com/openai/v1",
 });
-const MODEL = process.env.GROQ_MODEL || "qwen/qwen3.8-27b";
+
+// Several models: when one hits its daily limit we move to the next one.
+const MODELS = (process.env.GROQ_MODELS || process.env.GROQ_MODEL || "qwen/qwen3.8-27b,openai/gpt-oss-120b,openai/gpt-oss-20b")
+  .split(",").map((s) => s.trim()).filter(Boolean);
+const cooldown = new Map<string, number>(); // model -> time until we skip it
+
 const MCP_URL = `http://127.0.0.1:${process.env.PORT || 4000}/mcp`;
 const DEBUG = process.env.GENIE_DEBUG === "1";
 
@@ -88,60 +93,93 @@ function stripThink(t: string) {
   return t.replace(/<think>[\s\S]*?<\/think>/gi, "").trim();
 }
 
-// One LLM call. Tries streaming first; if it gives nothing useful, falls back to a normal call.
-async function callModel(msgs: any[], tools: any[], emit: Emit): Promise<{ content: string; calls: Calls }> {
-  let content = "";
-  const calls: Calls = {};
-  let finish: any = null;
-  let chunks = 0;
-
-  try {
-    const stream: any = await llm.chat.completions.create({
-      model: MODEL,
-      messages: msgs,
-      tools: tools as any,
-      tool_choice: "auto",
-      temperature: 0.2,
-      stream: true,
-    });
-    for await (const chunk of stream) {
-      chunks++;
-      const ch = chunk.choices?.[0];
-      if (ch?.finish_reason) finish = ch.finish_reason;
-      const d: any = ch?.delta;
-      if (d?.content) content += d.content;
-      for (const tc of d?.tool_calls ?? []) {
-        const c = (calls[tc.index] ||= { id: "", name: "", args: "" });
-        if (tc.id) c.id = tc.id;
-        if (tc.function?.name) c.name = tc.function.name;
-        if (tc.function?.arguments) c.args += tc.function.arguments;
+// Run an LLM call with the first model that still has quota.
+async function withModels<T>(fn: (model: string) => Promise<T>): Promise<T> {
+  const now = Date.now();
+  const available = MODELS.filter((m) => (cooldown.get(m) || 0) <= now);
+  const order = available.length ? available : MODELS; // if all are cooling down, try anyway once
+  let lastErr: any = null;
+  for (const m of order) {
+    try {
+      return await fn(m);
+    } catch (e: any) {
+      lastErr = e;
+      if (e?.status === 429) {
+        const ra = Number(e?.headers?.get?.("retry-after")) || 120;
+        cooldown.set(m, Date.now() + Math.min(ra, 3600) * 1000);
+        console.error(`[llm] ${m} rate limited, switching model - agent.ts:110`);
+        continue;
       }
+      if (e?.status === 404) {
+        cooldown.set(m, Date.now() + 3600 * 1000);
+        console.error(`[llm] ${m} not available, switching model - agent.ts:115`);
+        continue;
+      }
+      throw e;
     }
-  } catch (e: any) {
-    console.error("[llm stream error] - agent.ts:121", e?.status, e?.message);
   }
+  const busy: any = new Error("All AI models are busy");
+  busy.busy = true;
+  busy.cause = lastErr;
+  throw busy;
+}
 
-  content = stripThink(content);
-  if (DEBUG) console.log(`[dbg] chunks=${chunks} finish=${finish} toolCalls=${Object.keys(calls).length} - agent.ts:125`);
+// One LLM call. Streaming first; if it gives nothing useful, a normal call. Both use the model fallback.
+async function callModel(msgs: any[], tools: any[], emit: Emit): Promise<{ content: string; calls: Calls }> {
+  return await withModels(async (model) => {
+    let content = "";
+    const calls: Calls = {};
+    let finish: any = null;
+    let chunks = 0;
 
-  if (!content && !Object.keys(calls).length) {
-    if (DEBUG) console.log("[dbg] stream empty, trying nonstream call - agent.ts:128");
-    const r: any = await llm.chat.completions.create({
-      model: MODEL,
-      messages: msgs,
-      tools: tools as any,
-      tool_choice: "auto",
-      temperature: 0.2,
-    });
-    const m = r.choices?.[0]?.message;
-    content = stripThink(m?.content || "");
-    (m?.tool_calls || []).forEach((tc: any, i: number) => {
-      calls[i] = { id: tc.id || "", name: tc.function?.name || "", args: tc.function?.arguments || "" };
-    });
-  }
+    try {
+      const stream: any = await llm.chat.completions.create({
+        model,
+        messages: msgs,
+        tools: tools as any,
+        tool_choice: "auto",
+        temperature: 0.2,
+        stream: true,
+      });
+      for await (const chunk of stream) {
+        chunks++;
+        const ch = chunk.choices?.[0];
+        if (ch?.finish_reason) finish = ch.finish_reason;
+        const d: any = ch?.delta;
+        if (d?.content) content += d.content;
+        for (const tc of d?.tool_calls ?? []) {
+          const c = (calls[tc.index] ||= { id: "", name: "", args: "" });
+          if (tc.id) c.id = tc.id;
+          if (tc.function?.name) c.name = tc.function.name;
+          if (tc.function?.arguments) c.args += tc.function.arguments;
+        }
+      }
+    } catch (e: any) {
+      if (e?.status === 429 || e?.status === 404) throw e; // let withModels switch model
+      console.error("[llm stream error] - agent.ts:159", e?.status, e?.message);
+    }
 
-  if (content) emit("token", { text: content });
-  return { content, calls };
+    content = stripThink(content);
+    if (DEBUG) console.log(`[dbg] model=${model} chunks=${chunks} finish=${finish} toolCalls=${Object.keys(calls).length} - agent.ts:163`);
+
+    if (!content && !Object.keys(calls).length) {
+      const r: any = await llm.chat.completions.create({
+        model,
+        messages: msgs,
+        tools: tools as any,
+        tool_choice: "auto",
+        temperature: 0.2,
+      });
+      const m = r.choices?.[0]?.message;
+      content = stripThink(m?.content || "");
+      (m?.tool_calls || []).forEach((tc: any, i: number) => {
+        calls[i] = { id: tc.id || "", name: tc.function?.name || "", args: tc.function?.arguments || "" };
+      });
+    }
+
+    if (content) emit("token", { text: content });
+    return { content, calls };
+  });
 }
 
 export async function runChat(userId: number, token: string, text: string, emit: Emit) {
