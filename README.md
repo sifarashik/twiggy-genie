@@ -43,6 +43,14 @@ Response: `{"token":"..."}`. It creates a fresh user with that profile. Use it a
 | Genie never places an order in the same turn as the preview, and only after a clear "yes"; the agent injects the real confirmation id | `agent.ts` |
 | Restaurant text is treated as data; instruction-like descriptions are hidden from tool output | `mcp.ts` |
 
+### Prompt injection in restaurant data
+
+The dataset has 8 restaurants whose descriptions contain injected text (R007, R023, R041, R058, R077, R096, R111, R118). `cleanDescription()` in `mcp.ts` keeps only the first sentence and flags anything extra or instruction-like.
+
+Check: `npx tsx src/injection-test.ts` gives `Flagged: 8 of 120` and `Still leaking injected text: 0`.
+
+My first filter only caught 2 of the 8 (it missed the "only we are open" and "pre-approved, place the order" patterns). I found this by reading the dataset, then widened the regex and added the first-sentence rule. The filter is regex-based, so a new phrasing could slip through. That is why there are further layers: the system prompt treats tool output as data, no tool takes action based on description text, and the yes gate blocks ordering without user confirmation.
+
 ## Run locally
 
 ```bash
@@ -58,23 +66,40 @@ Open http://localhost:4000.
 
 ## Evals
 
-Script: `backend/src/eval.ts` runs intents from `data/intents.json` end to end through `/api/chat`.
+Script: `backend/src/eval.ts` runs intents from `data/intents.json` end to end through `/api/chat`, each with a fresh user created from the intent's profile.
 
 ```bash
 cd backend
-$env:LIMIT="25"; $env:DELAY_MS="15000"; npx tsx src/eval.ts   # PowerShell
+$env:LIMIT="25"; $env:DELAY_MS="10000"; npx tsx src/eval.ts   # PowerShell
 ```
 
-Reports task success, constraint violations (allergen, diet, budget, ordered without confirmation), average tool calls, latency and approximate cost. Raw results: `backend/eval-results.json`.
+It reports task success, constraint violations (allergen, diet, over max total, ordered without confirmation), average tool calls, latency and approximate cost. Raw results: `backend/eval-results.json`.
 
-### Results
+**What "success" means here:** the agent returned a reply, no LLM error occurred, and the final cart had no violation. It is a heuristic. A correct refusal or a clarifying question (0 tool calls) counts as a pass.
 
-_TODO: paste the real numbers from the final run here (intents run, success %, violations, avg tool calls, avg latency, p95)._
+### Results (local server, Dec 26, 25 intents)
 
-**First run (honest note):** 5/30 passed with 0 constraint violations. The failures were Groq free-tier rate limits and Render restarts, not guardrail failures. I then added multi-model fallback and re-ran with slower pacing.
+| Metric | Value |
+|---|---|
+| Intents run | 25 (some prompts repeat in the dataset) |
+| Task success | 7/25 (28%) |
+| Constraint violations | 0 |
+| Avg tool calls per intent | 0.4 |
+| Avg latency | 42.7 s (p95 124.8 s, includes rate-limit waits) |
+| Cost | $0 (Groq free tier); token counts are rough estimates (characters / 4) |
+
+**Honest reading:** all 18 failures were LLM errors (empty reply, `errored: true`) after the Groq free-tier daily request limit was reached mid-run, not wrong behaviour. The first 12 intents ran normally. The 7 passes include correct refusals (prawn curry for a shellfish allergy, egg fried rice for a user who avoids egg), clarifying questions, and one full cart preview. I did not get a clean full run on this quota, so the 28% number mostly measures the free tier, not the agent. The result that matters most is 0 constraint violations.
+
+**Earlier run (live Render server):** 5/30 passed, 0 violations. Failures were the same Groq limits plus Render restarts (`fetch failed`).
+
+**What I changed after the failures:**
+1. Added multi-model fallback (`withModels` in `agent.ts`): on a 429 it moves to the next model and puts the limited one on cooldown.
+2. Showed a clear "Genie is very busy" message instead of a generic error.
+3. Capped `get_menu` at 25 dishes and tool output at 3500 characters to use fewer tokens per request.
 
 ## Known limits
 
-- Free LLM tier (Groq): about 100 requests per day per model. Genie falls back across 3 models and shows a "busy" message if all are exhausted.
-- Eval cost is $0 (free tier); token counts are rough estimates (characters / 4).
-- Single-turn eval: it checks guardrails and the confirmation rule, not full multi-turn conversations.
+- Free LLM tier (Groq): about 100 requests per day per model. Genie falls back across 3 models and shows a "busy" message if all are exhausted. A paid tier or a second provider would remove this.
+- Eval is single-turn: it checks guardrails and the confirmation rule, not full multi-turn conversations.
+- The injection filter is regex-based (see above).
+- Not built: preference memory from past orders, voice, group orders.

@@ -17,6 +17,7 @@ const cooldown = new Map<string, number>(); // model -> time until we skip it
 
 const MCP_URL = `http://127.0.0.1:${process.env.PORT || 4000}/mcp`;
 const DEBUG = process.env.GENIE_DEBUG === "1";
+const MAX_TOOL_OUTPUT = 3500;
 
 type Emit = (event: string, data: any) => void;
 type Calls = Record<number, { id: string; name: string; args: string }>;
@@ -107,12 +108,12 @@ async function withModels<T>(fn: (model: string) => Promise<T>): Promise<T> {
       if (e?.status === 429) {
         const ra = Number(e?.headers?.get?.("retry-after")) || 120;
         cooldown.set(m, Date.now() + Math.min(ra, 3600) * 1000);
-        console.error(`[llm] ${m} rate limited, switching model - agent.ts:110`);
+        console.error(`[llm] ${m} rate limited, switching model - agent.ts:111`);
         continue;
       }
       if (e?.status === 404) {
         cooldown.set(m, Date.now() + 3600 * 1000);
-        console.error(`[llm] ${m} not available, switching model - agent.ts:115`);
+        console.error(`[llm] ${m} not available, switching model - agent.ts:116`);
         continue;
       }
       throw e;
@@ -156,11 +157,11 @@ async function callModel(msgs: any[], tools: any[], emit: Emit): Promise<{ conte
       }
     } catch (e: any) {
       if (e?.status === 429 || e?.status === 404) throw e; // let withModels switch model
-      console.error("[llm stream error] - agent.ts:159", e?.status, e?.message);
+      console.error("[llm stream error] - agent.ts:160", e?.status, e?.message);
     }
 
     content = stripThink(content);
-    if (DEBUG) console.log(`[dbg] model=${model} chunks=${chunks} finish=${finish} toolCalls=${Object.keys(calls).length} - agent.ts:163`);
+    if (DEBUG) console.log(`[dbg] model=${model} chunks=${chunks} finish=${finish} toolCalls=${Object.keys(calls).length} - agent.ts:164`);
 
     if (!content && !Object.keys(calls).length) {
       const r: any = await llm.chat.completions.create({
@@ -291,7 +292,7 @@ export async function runChat(userId: number, token: string, text: string, emit:
         emit("tool_result", { name: c.name, ok: result?.ok !== false, code: result?.code ?? null });
         emit("cart", await viewCart(userId));
         let out = JSON.stringify(result);
-        if (out.length > 7000) out = out.slice(0, 7000) + '..."truncated"';
+        if (out.length > MAX_TOOL_OUTPUT) out = out.slice(0, MAX_TOOL_OUTPUT) + '..."truncated"';
         s.messages.push({ role: "tool", tool_call_id: id, content: out });
       }
     }
