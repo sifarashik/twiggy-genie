@@ -103,3 +103,25 @@ It reports task success, constraint violations (allergen, diet, over max total, 
 - Eval is single-turn: it checks guardrails and the confirmation rule, not full multi-turn conversations.
 - The injection filter is regex-based (see above).
 - Not built: preference memory from past orders, voice, group orders.
+
+### Results (local server, Dec 27, 12 unique intents)
+
+| Metric | Value |
+|---|---|
+| Intents run | 12 (the dataset repeats these prompts after #12) |
+| Task success | 9/12 (75%) |
+| Constraint violations | 0 |
+| Avg tool calls per intent | 2.0 |
+| Avg latency | 43.7 s (p95 130.9 s, includes rate-limit waits) |
+| Cost | $0 (Groq free tier); token counts are rough estimates (characters / 4) |
+
+**Honest reading:** 3 of 12 failed (#2, #3, #5, all with 0 tool calls and long waits, which points to LLM errors from free-tier rate limits rather than wrong behaviour). 0 constraint violations: no allergen, diet, budget or confirmation breach. Success is a heuristic (reply returned, no LLM error, clean cart).
+
+**Earlier runs (kept for transparency):**
+- Dec 26, 25 intents (12 unique, repeated): 7/25, all 18 failures were Groq daily-limit errors, 0 violations.
+- Live Render server: 5/30, Groq limits plus Render restarts, 0 violations.
+
+**What I changed after the failures:**
+1. Multi-model fallback (`withModels` in `agent.ts`): on a 429 it switches model and cools the limited one down.
+2. Clear "Genie is very busy" message instead of a generic error.
+3. `get_menu` capped at 25 dishes and tool output at 3500 characters to use fewer tokens.
